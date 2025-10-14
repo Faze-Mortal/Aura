@@ -1,12 +1,14 @@
 # Project Aura - AI-Powered Hand Gesture Controller
 
 ![Project Aura](https://img.shields.io/badge/Project-Aura-blue?style=for-the-badge&logo=react)
-![Status](https://img.shields.io/badge/Status-Complete-green?style=for-the-badge)
+![Status](https://img.shields.io/badge/Status-Beta-yellow?style=for-the-badge)
 ![Tech Stack](https://img.shields.io/badge/Tech-React%20%7C%20MediaPipe%20%7C%20TensorFlow.js-lightblue?style=for-the-badge)
 
 ## 🎯 Overview
 
 Project Aura is a cutting-edge web application that demonstrates the future of human-computer interaction through real-time hand gesture control. Built entirely client-side, it showcases the power of modern browser APIs and machine learning models running locally on your device.
+
+**Note:** This project is currently in the beta testing phase. Some features may not be fully stable.
 
 ## ✨ Features
 
