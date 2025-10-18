@@ -6,75 +6,107 @@ const Playground = ({ landmarks }) => {
   const [boxPos, setBoxPos] = useState({ x: 300, y: 200 });
   const [smoothedCursor, setSmoothedCursor] = useState({ x: 300, y: 200 });
   const cursorRef = useRef(null);
-  const animationRef = useRef(null);
+  const containerRef = useRef(null);
+  const isMouseDragging = useRef(false);
+  const mouseOffsetRef = useRef({ dx: 0, dy: 0 });
 
   useEffect(() => {
-    const update = () => {
-      if (!landmarks || landmarks.length === 0) {
-        animationRef.current = requestAnimationFrame(update);
-        return;
-      }
-      
-      const hand = landmarks[0];
-      const indexTip = hand[8];
-      const x = (1 - indexTip.x) * 640; // Flip x coordinate for interaction
-      const y = indexTip.y * 480;
-      
-      // Enhanced smoothing for cursor stability
-      setSmoothedCursor(prev => ({
-        x: prev.x * 0.8 + x * 0.2,
-        y: prev.y * 0.8 + y * 0.2
-      }));
+    if (!landmarks || landmarks.length === 0) return;
+    
+    const hand = landmarks[0];
+    const indexTip = hand[8];
+    const x = (1 - indexTip.x) * 640; // Flip x coordinate for mirrored video
+    const y = indexTip.y * 480;
+    
+    // Smooth cursor movement
+    setSmoothedCursor(prev => ({
+      x: prev.x * 0.7 + x * 0.3,
+      y: prev.y * 0.7 + y * 0.3
+    }));
+  }, [landmarks]);
 
-      const pointing = isPointing(landmarks);
-      const pinching = isPinching(landmarks);
-      
-      if (pointing) {
-        if (cursorRef.current) {
-          cursorRef.current.style.left = `${smoothedCursor.x - 16}px`;
-          cursorRef.current.style.top = `${smoothedCursor.y - 16}px`;
-        }
-        
-        if (pinching) {
-          if (!dragging && Math.abs(smoothedCursor.x - boxPos.x) < 40 && Math.abs(smoothedCursor.y - boxPos.y) < 40) {
-            setDragging(true);
-          }
-        } else {
-          setDragging(false);
-        }
-        
-        if (dragging) {
-          setBoxPos(prev => ({
-            x: prev.x * 0.7 + smoothedCursor.x * 0.3,
-            y: prev.y * 0.7 + smoothedCursor.y * 0.3
-          }));
-        }
+  useEffect(() => {
+    if (!landmarks || landmarks.length === 0) return;
+
+    const pinching = isPinching(landmarks);
+    
+    // Update cursor position
+    if (cursorRef.current) {
+      cursorRef.current.style.left = `${smoothedCursor.x - 16}px`;
+      cursorRef.current.style.top = `${smoothedCursor.y - 16}px`;
+    }
+    
+    // Handle drag start/stop
+    if (pinching && !dragging) {
+      // Check if cursor is over the box
+      const distance = Math.sqrt(
+        Math.pow(smoothedCursor.x - boxPos.x, 2) + 
+        Math.pow(smoothedCursor.y - boxPos.y, 2)
+      );
+      if (distance < 60) {
+        setDragging(true);
       }
-      
-      animationRef.current = requestAnimationFrame(update);
+    } else if (!pinching && dragging) {
+      setDragging(false);
+    }
+    
+    // Update box position while dragging
+    if (dragging && pinching) {
+      setBoxPos({
+        x: smoothedCursor.x,
+        y: smoothedCursor.y
+      });
+    }
+  }, [landmarks, smoothedCursor, dragging, boxPos.x, boxPos.y]);
+
+  // Mouse drag fallback
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onMouseMove = (e) => {
+      if (!isMouseDragging.current) return;
+      const rect = el.getBoundingClientRect();
+      const x = e.clientX - rect.left - mouseOffsetRef.current.dx;
+      const y = e.clientY - rect.top - mouseOffsetRef.current.dy;
+      setBoxPos({ x: Math.max(0, Math.min(640, x)), y: Math.max(0, Math.min(480, y)) });
     };
-
-    animationRef.current = requestAnimationFrame(update);
-
+    const onMouseUp = () => { isMouseDragging.current = false; };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
     return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-      }
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [landmarks, dragging, boxPos.x, boxPos.y, smoothedCursor.x, smoothedCursor.y]);
+  }, []);
+
+  const onMouseDownBox = (e) => {
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cursorX = e.clientX - rect.left;
+    const cursorY = e.clientY - rect.top;
+    mouseOffsetRef.current = { dx: cursorX - boxPos.x, dy: cursorY - boxPos.y };
+    isMouseDragging.current = true;
+  };
 
   return (
-    <div className="playground">
+    <div
+      ref={containerRef}
+      className="playground"
+      style={{ position: 'absolute', left: 0, top: 0, width: 640, height: 480, zIndex: 20, border: 'none', pointerEvents: 'none' }}
+    >
       <div
         ref={cursorRef}
-        className="custom-cursor"
-        style={{ position: 'absolute', width: 32, height: 32, borderRadius: '50%', background: 'rgba(0,198,251,0.7)', boxShadow: '0 0 16px #00c6fb', pointerEvents: 'none', left: boxPos.x, top: boxPos.y }}
+        className="cursor-dot"
+        style={{ left: boxPos.x, top: boxPos.y, zIndex: 25, pointerEvents: 'none' }}
       />
       <div
         className="draggable-box"
-        style={{ position: 'absolute', left: boxPos.x - 40, top: boxPos.y - 40, width: 80, height: 80, borderRadius: 16, background: 'rgba(255,255,255,0.12)', boxShadow: '0 0 24px #00c6fb', border: '2px solid #00c6fb', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700 }}
+        onMouseDown={onMouseDownBox}
+        style={{ left: boxPos.x - 50, top: boxPos.y - 50, width: 100, height: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--cyan)', fontWeight: 600, background:'rgba(100,255,218,0.08)', border: '2px solid var(--cyan)', pointerEvents: 'auto', zIndex: 30 }}
       >
-        Drag Me
+        DRAG ME
       </div>
     </div>
   );

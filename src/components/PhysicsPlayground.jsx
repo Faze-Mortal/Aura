@@ -18,26 +18,40 @@ function getRandomParticle() {
 
 const PhysicsPlayground = ({ landmarks }) => {
   const canvasRef = useRef(null);
-  const [particles, setParticles] = useState(() => Array.from({ length: PARTICLE_COUNT }, getRandomParticle));
-  const [isPinchingButton, setIsPinchingButton] = useState(false);
-  const buttonRef = useRef({ x: WIDTH - 120, y: HEIGHT - 120, width: 100, height: 60 });
-  const animationRef = useRef(null);
+  const particlesRef = useRef(Array.from({ length: PARTICLE_COUNT }, getRandomParticle));
+  const buttonRef = useRef(null);
+  const lastPinchState = useRef(false);
+  const hoveredRef = useRef(false);
+  const [buttonHovered, setButtonHovered] = useState(false);
+  const landmarksRef = useRef(landmarks);
+  const rafIdRef = useRef(0);
+
+  // Keep latest landmarks in a ref (no re-renders)
+  useEffect(() => {
+    landmarksRef.current = landmarks;
+  }, [landmarks]);
 
   const scatterParticles = () => {
-    setParticles(prev => prev.map(p => ({
-      ...p,
-      vx: (Math.random() - 0.5) * 8,
-      vy: (Math.random() - 0.5) * 8
-    })));
+    console.log('Scattering particles!');
+    // Randomize velocities without causing React re-render
+    const arr = particlesRef.current;
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] = {
+        ...arr[i],
+        vx: (Math.random() - 0.5) * 10,
+        vy: (Math.random() - 0.5) * 10,
+      };
+    }
   };
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvasRef.current.getContext('2d');
 
     const draw = () => {
       ctx.clearRect(0, 0, WIDTH, HEIGHT);
-      particles.forEach(p => {
+      const particles = particlesRef.current;
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.radius, 0, 2 * Math.PI);
         ctx.fillStyle = p.color;
@@ -45,102 +59,138 @@ const PhysicsPlayground = ({ landmarks }) => {
         ctx.shadowBlur = 16;
         ctx.fill();
         ctx.shadowBlur = 0;
-      });
+      }
+
+      // Optional: draw a small pointer at pinch center for aiming
+      const lms = landmarksRef.current;
+      if (lms && lms.length > 0) {
+        const hand = lms[0].map(pt => ({ ...pt, x: 1 - pt.x }));
+        const thumb = hand[4];
+        const index = hand[8];
+        const cx = ((thumb.x + index.x) / 2) * WIDTH;
+        const cy = ((thumb.y + index.y) / 2) * HEIGHT;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4, 0, 2 * Math.PI);
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = '#ffffff';
+        ctx.shadowBlur = 10;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
     };
 
     const update = () => {
-      // Check for pinch gesture on scatter button
-      if (landmarks && landmarks.length > 0) {
-        const pinching = isPinching(landmarks);
-        if (pinching) {
-          const hand = landmarks[0];
-          const indexTip = hand[8];
-          const thumbTip = hand[4];
-          const pinchX = (1 - (indexTip.x + thumbTip.x) / 2) * WIDTH; // Flip x coordinate
-          const pinchY = (indexTip.y + thumbTip.y) / 2 * HEIGHT;
-          
-          // Check if pinch is over the button
-          const button = buttonRef.current;
-          const isOverButton = pinchX >= button.x && pinchX <= button.x + button.width &&
-                             pinchY >= button.y && pinchY <= button.y + button.height;
-          
-          if (isOverButton && !isPinchingButton) {
-            setIsPinchingButton(true);
-            scatterParticles();
-          } else if (!isOverButton) {
-            setIsPinchingButton(false);
-          }
-        } else {
-          setIsPinchingButton(false);
-        }
+      // Read latest landmarks
+      const lms = landmarksRef.current;
 
-        // Palm push detection
-        const hand = landmarks[0];
+      // Compute palm center if available
+      let palm = null;
+      if (lms && lms.length > 0) {
+        const hand = lms[0].map(pt => ({ ...pt, x: 1 - pt.x }));
         const palmIndices = [0, 1, 2, 5, 9, 13, 17];
         let px = 0, py = 0;
-        palmIndices.forEach(i => {
-          px += hand[i].x;
-          py += hand[i].y;
-        });
+        for (let i = 0; i < palmIndices.length; i++) {
+          const idx = palmIndices[i];
+          px += hand[idx].x;
+          py += hand[idx].y;
+        }
         px /= palmIndices.length;
         py /= palmIndices.length;
-        const palm = { x: 1 - px, y: py }; // Flip x coordinate
+        palm = { x: px, y: py };
+      }
 
-        // Update particles
-        setParticles(prev => prev.map(p => {
-          let { x, y, vx, vy, radius } = p;
-          
-          // If palm detected, apply force to nearby particles
-          const pxPos = palm.x * WIDTH;
-          const pyPos = palm.y * HEIGHT;
-          const dx = x - pxPos;
-          const dy = y - pyPos;
-          const dist = Math.sqrt(dx * dx + dy * dy);
+      // Update particles in-place
+      const arr = particlesRef.current;
+      for (let i = 0; i < arr.length; i++) {
+        const p = arr[i];
+        let { x, y, vx, vy, radius } = p;
+        if (palm) {
+          const px = palm.x * WIDTH;
+          const py = palm.y * HEIGHT;
+          const dx = x - px;
+          const dy = y - py;
+          const dist = Math.sqrt(dx * dx + dy * dy) || 1;
           if (dist < 100) {
-            const force = (100 - dist) / 100 * 2;
+            const force = ((100 - dist) / 100) * 2;
             vx += (dx / dist) * force;
             vy += (dy / dist) * force;
           }
-          
-          // Smoothing velocity
-          vx = p.vx * 0.7 + vx * 0.3;
-          vy = p.vy * 0.7 + vy * 0.3;
-          
-          // Move particle
-          x += vx;
-          y += vy;
-          
-          // Bounce off walls
-          if (x < radius || x > WIDTH - radius) vx *= -0.8;
-          if (y < radius || y > HEIGHT - radius) vy *= -0.8;
-          x = Math.max(radius, Math.min(WIDTH - radius, x));
-          y = Math.max(radius, Math.min(HEIGHT - radius, y));
-          
-          // Friction
-          vx *= 0.98;
-          vy *= 0.98;
-          
-          return { ...p, x, y, vx, vy };
-        }));
+        }
+        // Smoothing velocity
+        vx = p.vx * 0.7 + vx * 0.3;
+        vy = p.vy * 0.7 + vy * 0.3;
+        // Move
+        x += vx;
+        y += vy;
+        // Bounce
+        if (x < radius || x > WIDTH - radius) vx *= -0.8;
+        if (y < radius || y > HEIGHT - radius) vy *= -0.8;
+        x = Math.max(radius, Math.min(WIDTH - radius, x));
+        y = Math.max(radius, Math.min(HEIGHT - radius, y));
+        // Friction
+        vx *= 0.98;
+        vy *= 0.98;
+        arr[i] = { ...p, x, y, vx, vy };
+      }
+
+      // Hover and pinch detection over the button region
+      if (lms && lms.length > 0) {
+        const hand = lms[0].map(pt => ({ ...pt, x: 1 - pt.x }));
+        const thumb = hand[4];
+        const index = hand[8];
+        // Use pinch center for targeting
+        const cursorX = ((thumb.x + index.x) / 2) * WIDTH;
+        const cursorY = ((thumb.y + index.y) / 2) * HEIGHT;
+
+        // Compute precise button bounds in canvas coordinates
+        const canvasEl = canvasRef.current;
+        const buttonEl = buttonRef.current;
+        if (canvasEl && buttonEl) {
+          const canvasRect = canvasEl.getBoundingClientRect();
+          const buttonRect = buttonEl.getBoundingClientRect();
+          const scaleX = WIDTH / canvasRect.width;
+          const scaleY = HEIGHT / canvasRect.height;
+          // Expand hitbox slightly for easier targeting
+          const margin = 6;
+          const buttonLeft = (buttonRect.left - canvasRect.left) * scaleX - margin;
+          const buttonRight = (buttonRect.right - canvasRect.left) * scaleX + margin;
+          const buttonTop = (buttonRect.top - canvasRect.top) * scaleY - margin;
+          const buttonBottom = (buttonRect.bottom - canvasRect.top) * scaleY + margin;
+
+          const over = cursorX >= buttonLeft && cursorX <= buttonRight && cursorY >= buttonTop && cursorY <= buttonBottom;
+          if (over !== hoveredRef.current) {
+            hoveredRef.current = over;
+            setButtonHovered(over);
+          }
+
+          const pinch = isPinching(lms);
+          // Trigger on pinch PRESS edge while over button for better responsiveness
+          if (over && pinch && !lastPinchState.current) {
+            console.log('Triggering scatter!');
+            scatterParticles();
+          }
+          lastPinchState.current = pinch;
+        }
+      } else {
+        if (hoveredRef.current) {
+          hoveredRef.current = false;
+          setButtonHovered(false);
+        }
       }
 
       draw();
-      animationRef.current = requestAnimationFrame(update);
+      rafIdRef.current = requestAnimationFrame(update);
     };
 
-    animationRef.current = requestAnimationFrame(update);
-
-    return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-      }
-    };
-  }, [particles, isPinchingButton, landmarks]); // Only depend on state, not the particles array directly
+    rafIdRef.current = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(rafIdRef.current);
+  }, []);
 
   return (
     <>
       <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} style={{ position: 'absolute', left: 0, top: 0, zIndex: 4, borderRadius: '20px', pointerEvents: 'none' }} />
       <button
+        ref={buttonRef}
         onClick={scatterParticles}
         style={{
           position: 'absolute',
@@ -149,27 +199,24 @@ const PhysicsPlayground = ({ landmarks }) => {
           zIndex: 10,
           padding: '1em 2em',
           borderRadius: '16px',
-          background: isPinchingButton 
-            ? 'linear-gradient(90deg, #ff6b6b 0%, #ee5a24 100%)'
+          background: buttonHovered 
+            ? 'linear-gradient(90deg, #00e5ff 0%, #0080ff 100%)'
             : 'linear-gradient(90deg, #00c6fb 0%, #005bea 100%)',
           color: '#fff',
           fontWeight: 700,
           fontSize: '1.2rem',
-          boxShadow: isPinchingButton 
-            ? '0 0 24px #ff6b6b'
+          boxShadow: buttonHovered 
+            ? '0 0 32px #00e5ff, 0 0 16px #00e5ff'
             : '0 0 24px #00c6fb',
           border: 'none',
           cursor: 'pointer',
           outline: 'none',
-          transform: isPinchingButton ? 'scale(1.05)' : 'scale(1)',
+          transform: buttonHovered ? 'scale(1.05)' : 'scale(1)',
           transition: 'all 0.2s ease',
         }}
       >
-        {isPinchingButton ? 'Scattering!' : 'Scatter Balls'}
+        Scatter Balls
       </button>
-      <div style={{position:'absolute',right:32,bottom:80,zIndex:10,color:'#00c6fb',fontWeight:600,fontSize:'1rem'}}>
-        Pinch the button to scatter
-      </div>
     </>
   );
 };

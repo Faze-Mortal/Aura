@@ -10,12 +10,12 @@ const techList = [
 ];
 
 const ProjectInfo = () => (
-  <div className="project-info glass" style={{position: 'absolute', bottom: 24, right: 24, padding: '1em 2em', borderRadius: '16px', background: 'rgba(255,255,255,0.08)', color: '#fff', boxShadow: '0 4px 24px #00c6fb', fontSize: '1rem', zIndex: 10}}>
-    <div style={{marginBottom: '0.5em'}}>
-      <strong>Project Aura</strong> &mdash; <a href="https://github.com/aumle/Aura" target="_blank" rel="noopener noreferrer" style={{color:'#00c6fb', textDecoration:'underline'}}>GitHub</a>
+  <div className="project-info" style={{position: 'absolute', bottom: 24, right: 24, padding: '1em 1.25em', border: '1px solid var(--cyan)', background: 'var(--light-navy)', color: 'var(--lightest-slate)', fontSize: '0.95rem', zIndex: 10}}>
+    <div style={{marginBottom: '0.5em', color:'var(--lightest-slate)'}}>
+      <strong style={{color:'var(--cyan)'}}>Project Aura</strong> — <a href="https://github.com/aumle/Aura" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
-    <div>
-      <strong>Tech:</strong> {techList.join(', ')}
+    <div style={{color:'var(--light-slate)'}}>
+      <strong style={{color:'var(--lightest-slate)'}}>Tech:</strong> {techList.join(', ')}
     </div>
   </div>
 );

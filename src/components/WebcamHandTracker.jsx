@@ -1,12 +1,11 @@
-// ...existing code...
-
-import React, { useEffect, useRef, useState } from "react";
-import { HandLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import FPSCounter from './FPSCounter';
+import React, { useRef, useEffect, useState } from 'react';
 import Playground from './Playground';
 import PhysicsPlayground from './PhysicsPlayground';
 import ModeSwitcher from './ModeSwitcher';
-import { detectSwipe } from '../utils/gestureUtils';
+
+const WIDTH = 640;
+const HEIGHT = 480;
 
 const WebcamHandTracker = () => {
   const [mode, setMode] = useState('cursor');
@@ -14,217 +13,147 @@ const WebcamHandTracker = () => {
   const canvasRef = useRef(null);
   const [error, setError] = useState(null);
   const [landmarks, setLandmarks] = useState([]);
-  const handLandmarkerRef = useRef(null);
-  const runningRef = useRef(false);
-  const lastProcessTime = useRef(0);
-  const TARGET_FPS = 20; // Target 20 FPS for ML processing
-  const FRAME_INTERVAL = 1000 / TARGET_FPS;
-
-  // Gesture-based mode switching (DISABLED - click only now)
-  // useEffect(() => {
-  //   if (!landmarks || landmarks.length === 0) return;
-  //   // Use landmarks directly since they're already mirrored
-  //   const swipe = detectSwipe(landmarks);
-  //   
-  //   // Cycle through modes with swipe gestures
-  //   if (swipe === 'left') {
-  //     const modes = ['cursor', 'physics', 'gallery'];
-  //     const currentIndex = modes.indexOf(mode);
-  //     const nextIndex = (currentIndex + 1) % modes.length;
-  //     setMode(modes[nextIndex]);
-  //   }
-  //   if (swipe === 'right') {
-  //     const modes = ['cursor', 'physics', 'gallery'];
-  //     const currentIndex = modes.indexOf(mode);
-  //     const prevIndex = (currentIndex - 1 + modes.length) % modes.length;
-  //     setMode(modes[prevIndex]);
-  //   }
-  // }, [landmarks, mode]);
+  const framesSinceLastDetection = useRef(0);
+  const FRAME_THRESHOLD = 10; // Keep landmarks for ~10 frames
 
   useEffect(() => {
-    let animationId;
+    let handsInstance = null;
+    let camera = null;
+    let animationId = 0;
 
-    const init = async () => {
-      try {
-        // 1️⃣ Load the MediaPipe runtime
-        const vision = await FilesetResolver.forVisionTasks(
-          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8/wasm"
-        );
-
-        // 2️⃣ Initialize the hand landmarker model with performance optimizations
-        handLandmarkerRef.current = await HandLandmarker.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath:
-              "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-            delegate: "GPU", // Use GPU acceleration if available
-          },
-          numHands: 1, // Reduce to 1 hand for better performance
-          runningMode: "VIDEO",
-          minDetectionConfidence: 0.5, // Reduce processing for low-confidence detections
-          minTrackingConfidence: 0.5,
-        });
-
-        // 3️⃣ Set up webcam
-        const stream = await navigator.mediaDevices.getUserMedia({ 
-          video: { 
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-            frameRate: { ideal: 30, max: 30 }
-          } 
-        });
-        
-        // Wait for video to be ready
-        videoRef.current.srcObject = stream;
-        videoRef.current.onloadedmetadata = () => {
-          videoRef.current.play().then(() => {
-            runningRef.current = true;
-            processFrame();
-          }).catch(console.error);
-        };
-      } catch (err) {
-        console.error('Initialization error:', err);
-        if (err.name === 'NotAllowedError') {
-          setError('Webcam access denied. Please allow camera access and refresh.');
-        } else if (err.name === 'NotFoundError') {
-          setError('No webcam found. Please connect a camera and refresh.');
-        } else {
-          setError('Failed to initialize hand tracking. Please refresh and try again.');
-        }
-      }
-    };
-
-    const processFrame = async () => {
-      if (!runningRef.current) return;
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      const ctx = canvas.getContext("2d");
-
-      // Only process if video is ready
-      if (video.readyState < 2) {
-        animationId = requestAnimationFrame(processFrame);
+    const loadScript = (src) => new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[src="${src}"]`);
+      if (existing) {
+        if (existing.dataset.loaded === 'true') return resolve();
+        existing.addEventListener('load', () => resolve());
+        existing.addEventListener('error', reject);
         return;
       }
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.onload = () => { s.dataset.loaded = 'true'; resolve(); };
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
 
-      // Set canvas size once
-      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-      }
+    const drawLandmarks = (hands) => {
+      const ctx = canvasRef.current.getContext('2d');
+      ctx.clearRect(0, 0, WIDTH, HEIGHT);
+      if (!hands || hands.length === 0) return;
 
-      // Clear previous frame
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      
-      // Draw video frame
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const connections = [
+        [0, 1], [1, 2], [2, 3], [3, 4],
+        [0, 5], [5, 6], [6, 7], [7, 8],
+        [0, 9], [9, 10], [10, 11], [11, 12],
+        [0, 13], [13, 14], [14, 15], [15, 16],
+        [0, 17], [17, 18], [18, 19], [19, 20],
+        [5, 9], [9, 13], [13, 17]
+      ];
 
-      if (handLandmarkerRef.current) {
-        const now = performance.now();
-        
-        // Throttle ML processing to target FPS
-        if (now - lastProcessTime.current >= FRAME_INTERVAL) {
-          lastProcessTime.current = now;
-          
-          try {
-            const results = await handLandmarkerRef.current.detectForVideo(video, now);
+      ctx.strokeStyle = '#64FFDA';
+      ctx.lineWidth = 2;
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
 
-            if (results.landmarks && results.landmarks.length > 0) {
-              // Validate landmarks (don't flip - let components handle their own coordinate system)
-              const validatedLandmarks = results.landmarks
-                .filter(hand => hand && hand.length === 21) // Only accept hands with all 21 landmarks
-                .map(hand => 
-                  hand.map(pt => {
-                    // Validate landmark coordinates
-                    if (pt && typeof pt.x === 'number' && typeof pt.y === 'number' && 
-                        pt.x >= 0 && pt.x <= 1 && pt.y >= 0 && pt.y <= 1) {
-                      return { ...pt };
-                    }
-                    return null;
-                  })
-                )
-                .filter(hand => hand.every(pt => pt !== null)); // Remove hands with invalid landmarks
-              
-              // Only update landmarks if we have valid data
-              if (validatedLandmarks.length > 0) {
-                setLandmarks(validatedLandmarks);
-              }
-              
-              // Draw hand landmarks more efficiently
-              ctx.strokeStyle = "#00ff00";
-              ctx.lineWidth = 2;
-              ctx.shadowColor = "#00ff00";
-              ctx.shadowBlur = 10;
-              
-              // Draw skeleton overlay with proper connections (flip for display)
-              validatedLandmarks.forEach((hand) => {
-                if (!hand || hand.length < 21) return; // Ensure we have all 21 hand landmarks
-                
-                // Define hand connections (MediaPipe hand landmark connections)
-                const connections = [
-                  // Thumb
-                  [0, 1], [1, 2], [2, 3], [3, 4],
-                  // Index finger
-                  [0, 5], [5, 6], [6, 7], [7, 8],
-                  // Middle finger
-                  [0, 9], [9, 10], [10, 11], [11, 12],
-                  // Ring finger
-                  [0, 13], [13, 14], [14, 15], [15, 16],
-                  // Pinky
-                  [0, 17], [17, 18], [18, 19], [19, 20],
-                  // Palm
-                  [5, 9], [9, 13], [13, 17]
-                ];
-                
-                // Draw connections (no flip - skeleton should match actual hand position)
-                connections.forEach(([startIdx, endIdx]) => {
-                  if (hand[startIdx] && hand[endIdx]) {
-                    ctx.beginPath();
-                    ctx.moveTo(hand[startIdx].x * canvas.width, hand[startIdx].y * canvas.height);
-                    ctx.lineTo(hand[endIdx].x * canvas.width, hand[endIdx].y * canvas.height);
-                    ctx.stroke();
-                  }
-                });
-                
-                // Draw landmarks as dots (no flip - skeleton should match actual hand position)
-                hand.forEach((point, index) => {
-                  if (point && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1) {
-                    ctx.beginPath();
-                    ctx.arc(point.x * canvas.width, point.y * canvas.height, 3, 0, 2 * Math.PI);
-                    ctx.fill();
-                  }
-                });
-              });
-              
-              ctx.shadowBlur = 0;
-            }
-          } catch (err) {
-            console.warn('Hand detection error:', err);
-          }
-        }
-      }
-
-      animationId = requestAnimationFrame(processFrame);
+      hands.forEach((hand) => {
+        // connections
+        connections.forEach(([a, b]) => {
+          ctx.beginPath();
+          ctx.moveTo(hand[a].x * WIDTH, hand[a].y * HEIGHT);
+          ctx.lineTo(hand[b].x * WIDTH, hand[b].y * HEIGHT);
+          ctx.stroke();
+        });
+        // joints
+        hand.forEach((p) => {
+          ctx.beginPath();
+          ctx.arc(p.x * WIDTH, p.y * HEIGHT, 3, 0, Math.PI * 2);
+          ctx.fillStyle = '#64FFDA';
+          ctx.fill();
+        });
+      });
     };
 
-    init();
+    const run = async () => {
+      // Load legacy MediaPipe Hands and Camera utils (browser-ready globals)
+      const HANDS_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js';
+      const CAMERA_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js';
+      await loadScript(HANDS_URL);
+      await loadScript(CAMERA_URL);
+
+      handsInstance = new window.Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+      });
+      handsInstance.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+      });
+
+      handsInstance.onResults((results) => {
+        const detected = results.multiHandLandmarks || [];
+        if (detected.length > 0) {
+          framesSinceLastDetection.current = 0;
+          drawLandmarks(detected);
+          setLandmarks(detected);
+        } else {
+          framesSinceLastDetection.current++;
+          if (framesSinceLastDetection.current > FRAME_THRESHOLD) {
+            drawLandmarks([]);
+            setLandmarks([]);
+          }
+        }
+      });
+
+      // Setup webcam via MediaPipe Camera utility
+      const videoEl = videoRef.current;
+      if (!videoEl) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        videoEl.srcObject = stream;
+      } catch (e) {
+        setError('Webcam access denied or unavailable.');
+        return;
+      }
+      videoEl.onloadedmetadata = () => {
+        videoEl.play().then(() => setError(null)).catch(() => setError('Webcam access denied or unavailable.'));
+      };
+
+      camera = new window.Camera(videoEl, {
+        onFrame: async () => {
+          if (handsInstance) {
+            await handsInstance.send({ image: videoEl });
+          }
+        },
+        width: WIDTH,
+        height: HEIGHT,
+      });
+      camera.start();
+    };
+
+    run();
 
     return () => {
-      runningRef.current = false;
-      cancelAnimationFrame(animationId);
+      if (animationId) cancelAnimationFrame(animationId);
+      try { if (handsInstance) handsInstance.close(); } catch {}
+      try { if (camera && camera.stop) camera.stop(); } catch {}
       if (videoRef.current && videoRef.current.srcObject) {
-        videoRef.current.srcObject.getTracks().forEach(track => track.stop());
+        videoRef.current.srcObject.getTracks().forEach((t) => t.stop());
       }
     };
   }, []);
 
   return (
-    <div className="webcam-tracker" style={{ position: 'relative', width: 640, height: 480 }}>
+    <div className="webcam-tracker" style={{ position: 'relative', width: WIDTH, height: HEIGHT, border: '2px solid var(--cyan)' }}>
       <FPSCounter landmarks={landmarks} />
       <ModeSwitcher mode={mode} setMode={setMode} />
       {error && <div className="error">{error}</div>}
-      <video ref={videoRef} width={640} height={480} style={{ display: error ? 'none' : 'block', position: 'absolute', left: 0, top: 0, zIndex: 1, borderRadius: '20px', transform: 'scaleX(-1)' }} />
-          <canvas ref={canvasRef} width={640} height={480} className="hand-canvas" style={{ position: 'absolute', left: 0, top: 0, zIndex: 2, pointerEvents: 'none', transform: 'scaleX(-1)' }} />
-          {mode === 'cursor' && <Playground landmarks={landmarks} />}
-          {mode === 'physics' && <PhysicsPlayground landmarks={landmarks} />}
+      <video ref={videoRef} width={WIDTH} height={HEIGHT} style={{ display: error ? 'none' : 'block', position: 'absolute', left: 0, top: 0, zIndex: 1, transform: 'scaleX(-1)' }} />
+      <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} className="hand-canvas" style={{ position: 'absolute', left: 0, top: 0, zIndex: 2, pointerEvents: 'none', transform: 'scaleX(-1)' }} />
+      {mode === 'cursor' && <Playground landmarks={landmarks} />}
+      {mode === 'physics' && <PhysicsPlayground landmarks={landmarks} />}
+  {/* Music mode removed */}
     </div>
   );
 };

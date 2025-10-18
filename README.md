@@ -8,6 +8,8 @@
 
 Project Aura is a cutting-edge web application that demonstrates the future of human-computer interaction through real-time hand gesture control. Built entirely client-side, it showcases the power of modern browser APIs and machine learning models running locally on your device.
 
+> NOTE: Project Aura is currently in BETA testing. Expect occasional bugs, experimental features, and breaking changes. Your feedback is appreciated—please file issues on the repository.
+
 **Note:** This project is currently in the beta testing phase. Some features may not be fully stable.
 
 ## ✨ Features
@@ -30,6 +32,7 @@ Project Aura is a cutting-edge web application that demonstrates the future of h
 - 📱 **Responsive**: Optimized for desktop browsers
 
 ## 🚀 Quick Start
+_Beta note: this project is actively being developed; instructions may change._
 
 ### Prerequisites
 - Modern web browser with camera access
